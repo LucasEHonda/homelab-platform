@@ -99,3 +99,68 @@ alerts:
     threshold: 1
     silence: 60
     row_template: "{service_name}: no spans for {minutes} min"
+
+  # Public sites (Cloudflare tunnel -> cloudflared -> Caddy's public port -> the app). Each app's
+  # Caddy stamps the requests it forwards from the tunnel with an edge header whose value is
+  # "public": X-Till-Edge (financas) and X-Pinguei-Edge (pinguei). A new public app adds its header
+  # to the COALESCE in these queries. OpenObserve stores the header as a JSON list, '["public"]'.
+  - name: public-site-5xx-rate
+    description: At least 3 5xx responses and 5% of the requests that came through a public site in 5 minutes.
+    sql: >-
+      SELECT service_name, count(*) AS requests,
+      sum(CASE WHEN CAST(http_status_code AS INT) >= 500 THEN 1 ELSE 0 END) AS errors
+      FROM "default"
+      WHERE span_kind = '2'
+      AND COALESCE(http_request_header_x_till_edge, http_request_header_x_pinguei_edge) LIKE '%public%'
+      GROUP BY service_name
+      HAVING sum(CASE WHEN CAST(http_status_code AS INT) >= 500 THEN 1 ELSE 0 END) >= 3
+      AND sum(CASE WHEN CAST(http_status_code AS INT) >= 500 THEN 1 ELSE 0 END) * 20 >= count(*)
+    period: 5
+    frequency: 1
+    operator: ">="
+    threshold: 1
+    silence: 30
+    row_template: "{service_name} public site: {errors} errors in {requests} requests"
+
+  # Real visitors leave the public sites idle for hours at night, so silence alone means nothing.
+  # Each public app runs an edge-probe container that fetches a cheap public route through the real
+  # public address once a minute with the User-Agent "edge-probe/<app>"; its requests go out to
+  # Cloudflare and back through the tunnel. No probe request for 10 minutes means the tunnel,
+  # cloudflared, Caddy's public port or the API is down (or the probe itself stopped). The probe
+  # spans of the last hour are the baseline, as in service-silent, so an app without a probe is
+  # never flagged. `make panic` stops the tunnels on purpose and fires this alert too.
+  - name: public-site-silent
+    description: An app's edge probe reached it through the public site in the last hour but not in the last 10 minutes.
+    sql: >-
+      SELECT service_name,
+      CAST((CAST(to_unixtime(now()) AS BIGINT) * 1000000 - max(_timestamp)) / 60000000 AS BIGINT) AS minutes
+      FROM "default"
+      WHERE span_kind = '2' AND http_user_agent LIKE 'edge-probe/%'
+      GROUP BY service_name
+      HAVING max(_timestamp) < (CAST(to_unixtime(now()) AS BIGINT) - 600) * 1000000
+    period: 60
+    frequency: 5
+    operator: ">="
+    threshold: 1
+    silence: 60
+    row_template: "{service_name}: no edge probe through the public site for {minutes} min"
+
+  # Sign-in, sign-up and token refresh are what the internet reaches first. Login hashes the
+  # password, so its normal p95 is close to 1 s; 2 s over at least 3 requests means trouble.
+  # slow-requests does not catch this: auth routes rarely get 5 requests in 15 minutes.
+  - name: public-auth-slow
+    description: An auth route reached through a public site with at least 3 requests and a p95 above 2 seconds in 15 minutes.
+    sql: >-
+      SELECT service_name, http_route AS route, count(*) AS requests,
+      CAST(approx_percentile_cont(duration, 0.95) / 1000 AS BIGINT) AS p95_ms
+      FROM "default"
+      WHERE span_kind = '2' AND http_route LIKE 'api/auth/%'
+      AND COALESCE(http_request_header_x_till_edge, http_request_header_x_pinguei_edge) LIKE '%public%'
+      GROUP BY service_name, route
+      HAVING count(*) >= 3 AND approx_percentile_cont(duration, 0.95) > 2000000
+    period: 15
+    frequency: 5
+    operator: ">="
+    threshold: 1
+    silence: 60
+    row_template: "{service_name} {route} (public): p95 {p95_ms} ms over {requests} requests"
