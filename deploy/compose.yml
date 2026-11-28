@@ -65,7 +65,7 @@ services:
           memory: 1g
 
   infisical-db:
-    image: postgres:16
+    image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     user: "568:568"
     env_file: ../.envs/.infisical-db
     volumes:
@@ -80,7 +80,7 @@ services:
     logging: *logging
 
   infisical-redis:
-    image: redis:7-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -158,8 +158,13 @@ services:
     restart: unless-stopped
     logging: *logging
 
+  # Postgres and Redis are pinned by digest, here and in infisical-db, infisical-redis, data-redis
+  # and data-backup. nas-setup runs `compose pull` and `compose up -d`: with a floating tag such as
+  # postgres:16, a new upstream image recreates this container and restarts the database of every
+  # app (it happened on 2026-11-28 and gave financas 500s for 4 minutes). Bump the version and the
+  # digest on purpose, in a quiet hour.
   data-postgres:
-    image: postgres:16
+    image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     user: "568:568"
     env_file: ../.envs/.data-postgres
     environment:
@@ -182,7 +187,7 @@ services:
           memory: 1g
 
   data-redis:
-    image: redis:7.4-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     user: "568:568"
     # noeviction because the apps' Celery queues live here and must never be evicted.
     command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction", "--aclfile", "/data/users.acl"]
@@ -203,7 +208,7 @@ services:
           memory: 320m
 
   data-backup:
-    image: postgres:16
+    image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     user: "568:568"
     env_file: ../.envs/.data-postgres
     environment:
