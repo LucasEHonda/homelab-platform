@@ -169,3 +169,25 @@ alerts:
     threshold: 1
     silence: 60
     row_template: "{service_name} {route} (public): p95 {p95_ms} ms over {requests} requests"
+
+  # Till (financas) writes these counts on the span of its daily `installments.report_stalled_plans`
+  # task (09:00): card installment plans whose oldest unpaid part is over 2 months overdue although
+  # the card got later bills. Only counts, never which household or purchase. The fields appear in
+  # the stream after the task's first run.
+  - name: till-stalled-card-installments
+    description: Card installment plans stalled for over 2 months while their card's bills kept coming.
+    sql: >-
+      SELECT service_name,
+      max(CAST(installments_stalled_plans AS BIGINT)) AS plans,
+      max(CAST(installments_stalled_households AS BIGINT)) AS households,
+      max(CAST(installments_stalled_oldest_days AS BIGINT)) AS oldest_days
+      FROM "default"
+      WHERE span_kind = '5' AND celery_task_name = 'installments.report_stalled_plans'
+      AND CAST(installments_stalled_plans AS BIGINT) > 0
+      GROUP BY service_name
+    period: 1440
+    frequency: 60
+    operator: ">="
+    threshold: 1
+    silence: 1440
+    row_template: "{service_name}: {plans} card installment plans stalled over 2 months in {households} households (oldest {oldest_days} days); run report_duplicate_installment_plans and merge_duplicate_installment_plans"
