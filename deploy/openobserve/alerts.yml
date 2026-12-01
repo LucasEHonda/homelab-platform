@@ -170,10 +170,11 @@ alerts:
     silence: 60
     row_template: "{service_name} {route} (public): p95 {p95_ms} ms over {requests} requests"
 
-  # Till (financas) writes these counts on the span of its daily `installments.report_stalled_plans`
-  # task (09:00): card installment plans whose oldest unpaid part is over 2 months overdue although
+  # Till (financas) writes these counts on the span of its monthly `installments.report_stalled_plans`
+  # task (day 15, 09:00): card installment plans whose oldest unpaid part is over 2 months overdue although
   # the card got later bills. Only counts, never which household or purchase. The fields appear in
   # the stream after the task's first run.
+  # The one-day period only sees that run, so the alert fires at most once a month.
   - name: till-stalled-card-installments
     description: Card installment plans stalled for over 2 months while their card's bills kept coming.
     sql: >-
