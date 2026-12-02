@@ -1,4 +1,4 @@
-.PHONY: test nas-setup lockdown unlock lockdown-github unlock-github panic unpanic public-off public-on public-status nas-stats nas-provision nas-dozzle secrets
+.PHONY: test nas-setup observe-upgrade lockdown unlock lockdown-github unlock-github panic unpanic public-off public-on public-status nas-stats nas-provision nas-dozzle secrets
 
 test:
 	docker compose -f compose.dev.yml run --rm --build test
@@ -28,6 +28,13 @@ nas-setup:
 	tar czf - --exclude=deploy/apps.yml --exclude=deploy/.env deploy scripts | $(SSH) $(NAS_HOST) "rm -rf /tmp/platform-setup && mkdir -p /tmp/platform-setup && tar xzf - -C /tmp/platform-setup"
 	specs=""; for app in $(APPS); do repo=$$(echo "$$app" | cut -d, -f2); id=$$(gh api "repos/$$repo" --jq .id); specs="$$specs $$app,$$id"; done; \
 	$(SSH) -t $(NAS_HOST) "sudo DEPLOYER_VERSION=$(DEPLOYER_VERSION) GENERATE='$(GENERATE)' sh /tmp/platform-setup/scripts/nas-setup.sh /tmp/platform-setup $(PLATFORM_DIR)$$specs; rm -rf /tmp/platform-setup"
+
+# Upgrades OpenObserve only: clean stop, data copy, new version, and back to the old one if it fails.
+# The script travels inside the one ssh call, because -t (the sudo prompt) needs stdin.
+observe-upgrade:
+	$(if $(NAS_HOST),,$(error set NAS_HOST=user@host))
+	$(if $(OPENOBSERVE_VERSION),,$(error set OPENOBSERVE_VERSION=vX.Y.Z))
+	$(SSH) -t $(NAS_HOST) "sudo sh -c \"\$$(echo $$(base64 < scripts/nas-observe-upgrade.sh | tr -d '\n') | base64 -d)\" observe-upgrade $(PLATFORM_DIR) $(OPENOBSERVE_VERSION)"
 
 # Emergency: cuts the deploy path. NAS first (stops the deployer and the Tailscale nodes of the
 # deployer and Infisical; apps keep running), then GitHub (disables the deploy workflow and deletes

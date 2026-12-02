@@ -110,7 +110,7 @@ services:
     logging: *logging
 
   openobserve:
-    image: public.ecr.aws/zinclabs/openobserve:${OPENOBSERVE_VERSION:-v1.0.4}
+    image: public.ecr.aws/zinclabs/openobserve:${OPENOBSERVE_VERSION:-v1.2.0}
     user: "568:568"
     env_file: ../.envs/.openobserve
     environment:

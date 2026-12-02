@@ -75,7 +75,7 @@ Two services and one network:
 
 ```yaml
   openobserve:
-    image: public.ecr.aws/zinclabs/openobserve:${OPENOBSERVE_VERSION:-v1.0.4}
+    image: public.ecr.aws/zinclabs/openobserve:${OPENOBSERVE_VERSION:-v1.2.0}
     user: "568:568"                        # the image runs as 568:568
     env_file: ../.envs/.openobserve
     environment:
@@ -129,7 +129,7 @@ And in `networks:`:
     internal: true
 ```
 
-Pin text: `OPENOBSERVE_VERSION=v1.0.4` in `deploy/.env.example`. Pin an exact tag, like the other images. Dependabot does not track it, so bump it by hand.
+Pin text: `OPENOBSERVE_VERSION=v1.2.0` in `deploy/.env.example`. Pin an exact tag, like the other images. Dependabot does not track it, so bump it by hand.
 
 ### 1.2 `deploy/tailscale/observe-serve.json`
 
