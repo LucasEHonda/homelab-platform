@@ -17,6 +17,7 @@ import yaml
 
 from deployer.config import AppConfig, PlatformConfig
 from deployer.manifest import (
+    Manifest,
     ManifestError,
     load_manifest,
     read_template_keys,
@@ -25,6 +26,7 @@ from deployer.manifest import (
 from deployer.notify import Notifier
 from deployer.policy import PolicyError, check_compose, check_env_files, validate_image_ref
 from deployer.runner import ComposeTarget, Docker, DockerError
+from deployer.rolling import RollingSwap
 from deployer.secrets import (
     InfisicalClient,
     MissingSecretsError,
@@ -205,6 +207,82 @@ class DeploymentService:
             files[path] = render_env_file(values)
         return files
 
+    def _check_rolling(self, manifest: Manifest, rendered: Mapping) -> None:
+        services, networks = rendered.get("services") or {}, rendered.get("networks") or {}
+        for rolling in manifest.rolling:
+            service = services.get(rolling.name)
+            if service is None:
+                raise _Blocked(f"service {rolling.name} is not in {manifest.compose}")
+            if not service.get("healthcheck"):
+                raise _Blocked(f"rolling service {rolling.name} needs a healthcheck")
+            for key in rolling.join_when_healthy:
+                if key not in (service.get("networks") or {}) or key not in networks:
+                    raise _Blocked(f"rolling service {rolling.name} is not on network {key}")
+
+    def _rolling_swap(
+        self, manifest: Manifest, rendered: Mapping, live: ComposeTarget
+    ) -> RollingSwap:
+        return RollingSwap(
+            docker=self._docker,
+            target=live,
+            networks={
+                key: (network or {}).get("name") or f"{manifest.project}_{key}"
+                for key, network in (rendered.get("networks") or {}).items()
+            },
+            health_timeout_seconds=manifest.health_timeout_seconds,
+            sleep=self._sleep,
+            clock=self._clock,
+            poll_seconds=self._poll_seconds,
+        )
+
+    def _roll(
+        self,
+        deployment: Deployment,
+        manifest: Manifest,
+        rendered: Mapping,
+        swap: RollingSwap,
+        app_dir: Path,
+        previous: str,
+    ) -> None:
+        """Migrates with the old release serving, swaps the rolling services, then updates the rest."""
+        back = Path(previous).name
+        link = app_dir / "deploy"
+        step, replaced = "migrations", False
+        try:
+            self._docker.compose_run(swap.target, manifest.migrate_service)
+            step = "swap"
+            for service in manifest.rolling:
+                swap.swap(service)
+                replaced = True
+            step = "update of the other services"
+            done = {service.name for service in manifest.rolling} | {manifest.migrate_service}
+            # Compose updates the services whose configuration changed and leaves the rest running.
+            others = sorted(set(rendered["services"]) - done)
+            if others:
+                self._docker.compose_up_only(swap.target, others)
+        except DockerError as exc:
+            logger.warning("%s of %s failed: %s", step, deployment.app, exc)
+            self._point(app_dir, link, previous)
+            deployment.status = DeploymentStatus.ROLLED_BACK
+            deployment.detail = f"{step} failed; back on {back}"
+            if replaced:
+                # Part of the app already runs the new release: put all of it on the old one again.
+                try:
+                    self._docker.compose_up(swap.target)
+                except DockerError:
+                    deployment.status = DeploymentStatus.FAILED
+                    deployment.detail = f"{step} failed; rollback to {back} failed"
+            return
+        deployment.status = DeploymentStatus.LIVE
+        deployment.detail = ""
+
+    def _health_container(self, manifest: Manifest) -> str:
+        # A rolled service is no longer copy number 1, and a later recreate names it by its number.
+        copies = self._docker.service_containers(manifest.project, manifest.health_service)
+        if len(copies) == 1:
+            return copies[0]
+        return f"{manifest.project}-{manifest.health_service}-1"
+
     def _run(self, deployment: Deployment, request: DeployRequest) -> None:
         app = self._config.apps[request.app]
         app_dir = app.app_dir
@@ -274,6 +352,7 @@ class DeploymentService:
             for service_name in required_services:
                 if service_name not in services:
                     raise _Blocked(f"service {service_name} is not in {manifest.compose}")
+            self._check_rolling(manifest, rendered)
 
             if manifest.backup is not None and manifest.backup.shared:
                 result = self._docker.exec(
@@ -306,6 +385,12 @@ class DeploymentService:
             )
             self._docker.compose_pull(live)
             started = True
+            swap = self._rolling_swap(manifest, rendered, live)
+            if previous is not None and swap.can_swap(manifest.rolling):
+                self._roll(deployment, manifest, rendered, swap, app_dir, previous)
+                if deployment.status == DeploymentStatus.LIVE:
+                    self._prune(releases, current=release_dir.name, previous=Path(previous).name)
+                return
             try:
                 self._docker.compose_up(live)
             except DockerError as exc:
@@ -334,7 +419,7 @@ class DeploymentService:
                         migrate_failed = True
                         break
                 h = self._docker.inspect(
-                    f"{manifest.project}-{manifest.health_service}-1",
+                    self._health_container(manifest),
                     "{{.Config.Image}} {{.State.Health.Status}}",
                 )
                 if h == f"{health_image} healthy":
