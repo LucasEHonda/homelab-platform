@@ -192,3 +192,23 @@ alerts:
     threshold: 1
     silence: 1440
     row_template: "{service_name}: {plans} card installment plans stalled over 2 months in {households} households (oldest {oldest_days} days); run report_duplicate_installment_plans and merge_duplicate_installment_plans"
+
+  # Till (financas) marks the request span when someone sends a card invoice, an account statement or an
+  # investment report the app has no reader for. Only the document type and the bank the person picked, never who sent it or
+  # what is in it. The fields appear in the stream after the first such upload.
+  # No silence, so each upload is reported. The one-minute overlap catches spans that arrive late; an upload
+  # in that minute may be reported twice.
+  - name: till-unsupported-document
+    description: Someone sent Till a document of a bank that has no reader yet.
+    sql: >-
+      SELECT service_name, documents_unsupported_type AS document, documents_unsupported_bank AS bank,
+      count(*) AS uploads
+      FROM "default"
+      WHERE span_kind = '2' AND documents_unsupported_type IS NOT NULL
+      GROUP BY service_name, document, bank
+    period: 6
+    frequency: 5
+    operator: ">="
+    threshold: 1
+    silence: 0
+    row_template: "{service_name}: {uploads} {document} of bank {bank} without a reader"
