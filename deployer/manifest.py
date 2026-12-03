@@ -21,6 +21,7 @@ _KEYS = (
     "health_service",
     "health_timeout_seconds",
     "database",
+    "rolling",
 )
 _REQUIRED = ("project", "compose", "image_vars", "migrate_service", "health_service")
 
@@ -44,6 +45,12 @@ class DatabaseSpec:
 
 
 @dataclass(frozen=True)
+class RollingService:
+    name: str
+    join_when_healthy: tuple[str, ...]  # compose network keys
+
+
+@dataclass(frozen=True)
 class Manifest:
     project: str
     compose: str
@@ -54,6 +61,7 @@ class Manifest:
     health_service: str
     health_timeout_seconds: int
     database: DatabaseSpec | None
+    rolling: tuple[RollingService, ...] = ()
 
 
 def _matching_str(value: object, pattern: re.Pattern[str], path: str) -> str:
@@ -150,6 +158,32 @@ def _parse_database(value: object) -> DatabaseSpec:
     return DatabaseSpec(engine=spec_engine, service=service, shared=shared)
 
 
+def _parse_rolling(value: object) -> tuple[RollingService, ...]:
+    """Services to replace without downtime, in swap order."""
+    if not isinstance(value, dict) or not value:
+        raise ManifestError("rolling: must be a non-empty mapping")
+    services: list[RollingService] = []
+    for name, spec in value.items():
+        _matching_str(name, _SERVICE_NAME, "rolling")
+        path = f"rolling.{name}"
+        if not isinstance(spec, dict):
+            raise ManifestError(f"{path}: must be a mapping")
+        _exact_keys(spec, ("join_when_healthy",), path)
+        networks = spec["join_when_healthy"]
+        if not isinstance(networks, list) or not networks:
+            raise ManifestError(f"{path}.join_when_healthy: must be a non-empty list")
+        services.append(
+            RollingService(
+                name,
+                tuple(
+                    _matching_str(network, _SERVICE_NAME, f"{path}.join_when_healthy")
+                    for network in networks
+                ),
+            )
+        )
+    return tuple(services)
+
+
 def parse_manifest(data: object) -> Manifest:
     if not isinstance(data, dict):
         raise ManifestError("manifest: must be a mapping")
@@ -170,6 +204,7 @@ def parse_manifest(data: object) -> Manifest:
         health_service=_matching_str(data["health_service"], _SERVICE_NAME, "health_service"),
         health_timeout_seconds=_parse_timeout(data.get("health_timeout_seconds", 300)),
         database=_parse_database(data["database"]) if data.get("database") is not None else None,
+        rolling=_parse_rolling(data["rolling"]) if data.get("rolling") is not None else (),
     )
 
 

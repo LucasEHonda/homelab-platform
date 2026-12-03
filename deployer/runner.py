@@ -115,6 +115,52 @@ class Docker:
             self._compose(target) + ["up", "-d", "--remove-orphans"], timeout=1800
         )
 
+    def compose_run(self, target: ComposeTarget, service: str) -> None:
+        """Runs a one-shot service to its end, without touching the services that depend on it."""
+        self._check(
+            self._compose(target) + ["run", "--rm", "--no-deps", "-T", service], timeout=1800
+        )
+
+    def compose_create_extra(self, target: ComposeTarget, service: str) -> None:
+        """Creates, without starting, a second copy of a service from the new release."""
+        self._check(
+            self._compose(target)
+            + ["up", "--no-start", "--no-deps", "--no-recreate", "--scale", f"{service}=2", service]
+        )
+
+    def compose_up_only(self, target: ComposeTarget, services: Sequence[str]) -> None:
+        self._check(
+            self._compose(target) + ["up", "-d", "--no-deps", "--remove-orphans", *services],
+            timeout=1800,
+        )
+
+    def service_containers(self, project: str, service: str) -> list[str]:
+        result = self._check(
+            ["docker", "ps", "-a", "-q", "--no-trunc"]
+            + ["--filter", f"label=com.docker.compose.project={project}"]
+            + ["--filter", f"label=com.docker.compose.service={service}"]
+            + ["--filter", "label=com.docker.compose.oneoff=False"]
+        )
+        return result.stdout.split()
+
+    def network_connect(self, network: str, container: str, *, alias: str) -> None:
+        self._check(["docker", "network", "connect", "--alias", alias, network, container])
+
+    def network_disconnect(self, network: str, container: str) -> None:
+        self._check(["docker", "network", "disconnect", network, container])
+
+    def start(self, container: str) -> None:
+        self._check(["docker", "start", container])
+
+    def stop(self, container: str, seconds: int) -> None:
+        self._check(["docker", "stop", "-t", str(seconds), container])
+
+    def remove(self, container: str) -> None:
+        self._check(["docker", "rm", "-f", container])
+
+    def rename(self, container: str, name: str) -> None:
+        self._check(["docker", "rename", container, name])
+
     def exec(self, container: str, command: Sequence[str]) -> CommandResult:
         return self._runner.run(["docker", "exec", container, *command])
 

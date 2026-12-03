@@ -52,6 +52,9 @@ class FakeDocker:
                 "backup": {"image": "postgres:16"},
             }
         }
+        self.copies: dict[str, list[str]] = {}
+        self.steps: list[str] = []
+        self.fail_step = ""
         self.fail_up_on: set[int] = set()
         self.exec_result = CommandResult(0, "", "")
         self.inspect_fn: Callable[[str, str, int], str | None] = default_inspect
@@ -90,6 +93,45 @@ class FakeDocker:
         self.up_calls += 1
         if self.up_calls in self.fail_up_on:
             raise DockerError("up failed")
+
+    def service_containers(self, project: str, service: str) -> list[str]:
+        return list(self.copies.get(service, []))
+
+    def compose_run(self, target: Any, service: str) -> None:
+        self._step(f"run {service}")
+
+    def compose_create_extra(self, target: Any, service: str) -> None:
+        self.copies[service].append(f"new-{service}")
+        self._step(f"create {service}")
+
+    def compose_up_only(self, target: Any, services: Any) -> None:
+        self._step("up " + " ".join(services))
+
+    def network_connect(self, network: str, container: str, *, alias: str) -> None:
+        self._step(f"connect {network} {container} as {alias}")
+
+    def network_disconnect(self, network: str, container: str) -> None:
+        self._step(f"disconnect {network} {container}")
+
+    def start(self, container: str) -> None:
+        self._step(f"start {container}")
+
+    def stop(self, container: str, seconds: int) -> None:
+        self._step(f"stop {container}")
+
+    def remove(self, container: str) -> None:
+        for copies in self.copies.values():
+            if container in copies:
+                copies.remove(container)
+        self._step(f"remove {container}")
+
+    def rename(self, container: str, name: str) -> None:
+        self._step(f"rename {container} {name}")
+
+    def _step(self, step: str) -> None:
+        self.steps.append(step)
+        if step == self.fail_step:
+            raise DockerError("boom")
 
     def exec(self, container: str, command: Any) -> CommandResult:
         self.exec_calls.append((container, tuple(command)))
