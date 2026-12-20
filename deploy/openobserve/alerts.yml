@@ -193,6 +193,27 @@ alerts:
     silence: 1440
     row_template: "{service_name}: {plans} card installment plans stalled over 2 months in {households} households (oldest {oldest_days} days); run report_duplicate_installment_plans and merge_duplicate_installment_plans"
 
+  # Till (financas) runs `installments.report_duplicate_plans` daily and writes on its span how many installment
+  # plans look like the same purchase twice (a statement sent twice, a renamed or misdated plan). Only counts,
+  # never which household or purchase. The fields appear in the stream after the task's first run.
+  # The one-day period only sees the latest runs; the week of silence keeps one open case from paging daily.
+  - name: till-duplicate-installment-plans
+    description: Installment plans that look like the same purchase twice.
+    sql: >-
+      SELECT service_name,
+      max(CAST(installments_duplicate_plans AS BIGINT)) AS plans,
+      max(CAST(installments_duplicate_households AS BIGINT)) AS households
+      FROM "default"
+      WHERE span_kind = '5' AND celery_task_name = 'installments.report_duplicate_plans'
+      AND CAST(installments_duplicate_plans AS BIGINT) > 0
+      GROUP BY service_name
+    period: 1440
+    frequency: 60
+    operator: ">="
+    threshold: 1
+    silence: 10080
+    row_template: "{service_name}: {plans} installment plans look duplicated in {households} households; run report_duplicate_installment_plans, then delete the statement sent twice or run merge_duplicate_installment_plans"
+
   # Till (financas) marks the request span when someone sends a card invoice, an account statement or an
   # investment report the app has no reader for. Only the document type and the bank the person picked, never who sent it or
   # what is in it. The fields appear in the stream after the first such upload.

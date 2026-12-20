@@ -165,7 +165,7 @@ The apps send traces with an ingestion passcode, which can write data but cannot
 
 Run `make nas-setup` before an app's first release with tracing: it creates `platform-telemetry` and adds it to `shared_networks`, without which the deployer rejects the app.
 
-OpenObserve also runs eight alerts. Their definitions live in `deploy/openobserve/alerts.yml`. The deployer tool `deployer/tools/openobserve_alerts.py` applies that file. `scripts/nas-setup.sh` runs it as step 10 at the end of every setup. Each run creates or updates the alerts and deletes the ones tagged `managed:homelab-platform` that are no longer in the file. Alerts made by hand in the UI are never deleted. The alerts post to the deployer's `NTFY_URL`, the same ntfy topic as the deploy results. Their messages have the title `OpenObserve alert`. The body holds the alert name and one line per matching row. The alerts read the traces of all apps, so a newly traced app is covered with no change.
+OpenObserve also runs eleven alerts. Their definitions live in `deploy/openobserve/alerts.yml`. The deployer tool `deployer/tools/openobserve_alerts.py` applies that file. `scripts/nas-setup.sh` runs it as step 10 at the end of every setup. Each run creates or updates the alerts and deletes the ones tagged `managed:homelab-platform` that are no longer in the file. Alerts made by hand in the UI are never deleted. The alerts post to the deployer's `NTFY_URL`, the same ntfy topic as the deploy results. Their messages have the title `OpenObserve alert`. The body holds the alert name and one line per matching row. The alerts read the traces of all apps, so a newly traced app is covered with no change.
 
 - `server-errors-5xx`: any 5xx response in 5 minutes.
 - `slow-requests`: a route with at least 5 requests and a p95 above 1 second in 15 minutes.
@@ -175,6 +175,9 @@ OpenObserve also runs eight alerts. Their definitions live in `deploy/openobserv
 - `public-site-5xx-rate`: at least 3 5xx responses, and at least 5% of the requests, among those that came through a public site (edge header `X-Till-Edge` or `X-Pinguei-Edge` set to `public`) in 5 minutes.
 - `public-site-silent`: an app's edge probe (User-Agent `edge-probe/<app>`) reached it through its public address in the last hour but not in the last 10 minutes. The tunnel, `cloudflared`, Caddy's public port or the API is down. Each public app runs its own probe container; an app without one is never flagged. `make panic` fires it too, on purpose.
 - `public-auth-slow`: an `api/auth/*` route reached through a public site with at least 3 requests and a p95 above 2 seconds in 15 minutes.
+- `till-stalled-card-installments`: Till found card installment plans stalled for over 2 months. It fires at most once a month.
+- `till-duplicate-installment-plans`: Till found installment plans that look like the same purchase twice. It fires at most once a week.
+- `till-unsupported-document`: someone sent Till a document of a bank that has no reader yet.
 
 To upgrade OpenObserve, run `make observe-upgrade NAS_HOST=user@host OPENOBSERVE_VERSION=vX.Y.Z`. It touches no other container. It stops OpenObserve cleanly, copies its data, and starts the new version. If the new version does not answer, it restores the copy and the old version. An old version cannot open data that a newer one migrated, so going back later means restoring the copy and losing what came after it. Records sent during the upgrade may be lost. Then bump the pinned version in `deploy/compose.yml` and `deploy/.env.example`.
 
