@@ -214,6 +214,22 @@ alerts:
     silence: 10080
     row_template: "{service_name}: {plans} installment plans look duplicated in {households} households; run report_duplicate_installment_plans, then delete the statement sent twice or run merge_duplicate_installment_plans"
 
+  # Till (financas) catches a failed Open Finance sync and keeps the Celery task successful, so it marks the
+  # task span as an error with the run's error code as its status message. Only the code, never whose bank.
+  - name: till-open-finance-sync-failed
+    description: An Open Finance sync run failed, so the household's bank rows were not imported.
+    sql: >-
+      SELECT service_name, status_message AS error_code, count(*) AS runs
+      FROM "default"
+      WHERE span_kind = '5' AND operation_name = 'run/open_finance.run_sync' AND span_status = 'ERROR'
+      GROUP BY service_name, error_code
+    period: 16
+    frequency: 15
+    operator: ">="
+    threshold: 1
+    silence: 60
+    row_template: "{service_name}: {runs} Open Finance syncs failed ({error_code}); see the run/open_finance.run_sync traces"
+
   # Till (financas) marks the request span when someone sends a card invoice, an account statement or an
   # investment report the app has no reader for. Only the document type and the bank the person picked, never who sent it or
   # what is in it. The fields appear in the stream after the first such upload.
