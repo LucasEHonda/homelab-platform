@@ -233,3 +233,21 @@ alerts:
     threshold: 1
     silence: 0
     row_template: "{service_name}: {uploads} {document} of bank {bank} without a reader"
+
+  # Till (financas) marks the request span of each Content-Security-Policy report browsers send. Only the page
+  # where the card is typed: there, something blocked may be a tampered script. Anyone can post a report, so the
+  # message carries the directive (validated by the app) and a count, never the blocked address.
+  # The fields appear in the stream after the first report.
+  - name: till-checkout-csp-violation
+    description: The browser blocked something on Till's card checkout page.
+    sql: >-
+      SELECT service_name, csp_directive AS directive, count(*) AS reports
+      FROM "default"
+      WHERE span_kind = '2' AND csp_page = '/assinar'
+      GROUP BY service_name, directive
+    period: 6
+    frequency: 5
+    operator: ">="
+    threshold: 1
+    silence: 60
+    row_template: "{service_name} checkout: {reports} blocked by {directive}; see csp_blocked in OpenObserve"
